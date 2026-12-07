@@ -5,7 +5,8 @@ import {
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { connect, type Client, type Theme } from "@cosmog/plugin-sdk";
 
-const PREVIEW_PX = 480;
+// Longest side of the host thumbnail.
+const PREVIEW_PX = 320;
 
 type Api = ExcalidrawImperativeAPI;
 type State = ReturnType<Api["getAppState"]>;
