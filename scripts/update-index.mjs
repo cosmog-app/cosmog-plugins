@@ -1,9 +1,12 @@
 // Puts a release entry into index.json (the store catalog the app reads), replacing that plugin's older one.
-// Usage: node scripts/update-index.mjs release/<id>.entry.json
+// Usage: node scripts/update-index.mjs [--check] release/<id>.entry.json
+// --check only validates, so the release job can refuse before it uploads anything.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-const [entryPath] = process.argv.slice(2);
-if (!entryPath) throw new Error("usage: node scripts/update-index.mjs <entry.json>");
+const args = process.argv.slice(2);
+const check = args.includes("--check");
+const [entryPath] = args.filter((a) => a !== "--check");
+if (!entryPath) throw new Error("usage: node scripts/update-index.mjs [--check] <entry.json>");
 const entry = JSON.parse(readFileSync(entryPath, "utf8"));
 const index = existsSync("index.json") ? JSON.parse(readFileSync("index.json", "utf8")) : { schema: 1, plugins: [] };
 if (index.schema !== 1) throw new Error(`index.json schema ${index.schema} is not 1`);
@@ -25,8 +28,16 @@ if (current?.version === entry.version && current.download?.sha256 === entry.dow
   console.log(`index.json: ${entry.id} ${entry.version} already listed`);
   process.exit(0);
 }
+// Installed copies were verified against the listed sha256; different bytes need a new version.
+if (current?.version === entry.version) {
+  throw new Error(`${entry.id} ${entry.version} is listed with sha256 ${current.download?.sha256}, not ${entry.download.sha256}`);
+}
 if (current && !newer(entry.version, current.version)) {
   throw new Error(`${entry.id} ${entry.version} is not newer than the listed ${current.version}`);
+}
+if (check) {
+  console.log(`index.json: ${entry.id} ${entry.version} can be listed`);
+  process.exit(0);
 }
 index.plugins = [...index.plugins.filter((p) => p.id !== entry.id), entry].sort((a, b) => a.id.localeCompare(b.id));
 writeFileSync("index.json", JSON.stringify(index, null, 2) + "\n");

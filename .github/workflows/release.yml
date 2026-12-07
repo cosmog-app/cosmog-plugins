@@ -112,13 +112,28 @@ jobs:
           name: release
           path: release
 
-      # Re-runnable: an existing release gets its asset replaced instead of failing the run.
+      # Before anything is uploaded: a same-version entry with other bytes must fail here, not after
+      # the release asset already changed under the sha256 index.json lists.
+      - name: Check index.json accepts the entry
+        run: node scripts/update-index.mjs --check "release/$ID.entry.json"
+
+      # Re-runnable: an asset already there is kept if its bytes match and fails the run if not. Never
+      # replaced, so the asset always matches the signature and sha256 published for it.
       - name: GitHub release
         run: |
+          zip=$(cd release && ls "$ID-"*.zip)
+          sha=$(jq -r .download.sha256 "release/$ID.entry.json")
+          [ "$(sha256sum "release/$zip" | cut -d' ' -f1)" = "$sha" ] || { echo "release/$zip does not match its entry"; exit 1; }
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "release/$ID-"*.zip --clobber
+            if gh release download "$TAG" --pattern "$zip" --output "$RUNNER_TEMP/existing.zip"; then
+              old=$(sha256sum "$RUNNER_TEMP/existing.zip" | cut -d' ' -f1)
+              [ "$old" = "$sha" ] || { echo "$TAG already has $zip with sha256 $old, refusing to replace it with $sha"; exit 1; }
+              echo "$zip already uploaded"
+            else
+              gh release upload "$TAG" "release/$zip"
+            fi
           else
-            gh release create "$TAG" "release/$ID-"*.zip \
+            gh release create "$TAG" "release/$zip" \
               --title "$TAG" --notes "Signed with key $COSMOG_KEY_ID. Install from Cosmog > Plugins."
           fi
 
