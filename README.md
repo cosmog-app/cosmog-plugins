@@ -35,6 +35,43 @@ the Actions secret and the owner's backup; the public half is compiled into Cosm
 (`src-tauri/src/plugins/store/keys.rs`) and listed in `scripts/trusted-keys.json`, which `pack.mjs`
 checks every signature against. A new key needs a Cosmog release before it can sign.
 
+## Protocol v1 (plugin side, `sdk/`)
+
+Messages are `{cosmog: 1, id?, method, params}`; a request with an `id` gets `{cosmog: 1, id, result}` or
+`{cosmog: 1, id, error: {code, message}}`. Full spec: `docs/PLUGINS.md` in the app repo.
+
+- Host to plugin: `doc.load`, `doc.serialize`, `doc.exportPreview`, `doc.saved`, `ui.theme`, `ui.pinch`
+  (handled by `connect()`).
+- Plugin to host, no reply: `ready`, `doc.dirty`, `shell.save`, `ui.toast`.
+- Plugin to host, with reply (`request()` in the SDK, ids `p<n>`, 10 s timeout):
+  - `clipboard.write` `{text?, png?: ArrayBuffer}` (at least one; caps 10 MB text, 32 MB PNG) -> `null`.
+  - `clipboard.read` `{}` -> `{text: string | null, png: ArrayBuffer | null}`. The host rate-limits reads
+    and answers only while the frame has focus.
+
+Hosts older than the clipboard methods answer `unknown_method`. The SDK then stops asking and treats the
+clipboard as empty: nothing throws into the editor.
+
+### Clipboard bridge
+
+The frame is denied the Clipboard API, so the SDK goes through the host. `client.clipboard` offers
+`readText()`, `writeText(t)`, `read()` (`{text, png: Blob | null}`) and `write({text?, png?})`; none of
+them reject. With `connect(h, {clipboardBridge: true})` (the default), or by calling
+`installClipboardBridge()` directly, the SDK also makes plain web code work:
+
+- `navigator.clipboard.readText/writeText/read/write` are replaced with host calls (`ClipboardItem` with
+  `text/plain` and `image/png`); a minimal `ClipboardItem` is added if the webview has none.
+- Ctrl/Cmd+V: the key's default is prevented, the host clipboard is read, and a synthetic `paste` event
+  carrying a `DataTransfer` (`text/plain`, plus an `image/png` file) is dispatched on the focused element.
+  Text fields and contenteditable get the text inserted, since a synthetic paste has no default action.
+  If the webview still fires its own paste, the synthetic one is skipped.
+- Ctrl/Cmd+C and X: the native `copy`/`cut` event runs as usual. Whatever the editor puts in
+  `clipboardData` during it (or the selected text, when the default action runs) is sent with
+  `clipboard.write`. Writes through `navigator.clipboard` during the event take precedence.
+
+Editors that feature-detect the Clipboard API while their modules load (Excalidraw does) need
+`installClipboardBridge()` called from a module imported before the editor, as
+`plugins/excalidraw/src/env.ts` does.
+
 ## Rules for plugins (sandboxed, null origin)
 
 - Vite with `base: "./"`; keep `crossorigin` on script/link tags.
